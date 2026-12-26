@@ -480,7 +480,7 @@ $("rulesBtn").onclick=()=>info("How to play Filmi Ishara",
   sec("Leader’s tools",h("ul",{},
     h("li",{},"Switch decades on or off between turns."),
     h("li",{},"Start the 60-second timer during a turn."),
-    h("li",{},"Change the performer, or flip a result if a call was wrong."))));
+    h("li",{},"Choose a different performer from the list, or flip a result if a call was wrong."))));
 const openCredits=()=>info("Credits & licences",
   h("p",{},"Filmi Ishara is a free party game made by friends, for friends. Its code, artwork, logo, rules text and song list were all written for this game. It is not for sale."),
   sec("Names and music",h("p",{},"Song and film titles appear only so players know what to act out. They belong to their respective owners. This game does not play, stream or store any music, lyrics, film clips or images of real people. It is not affiliated with or endorsed by any publisher, studio, label or artist.")),
@@ -536,9 +536,9 @@ function host(){
         if(m.t==="join"&&typeof m.id==="string"&&/^[a-z0-9]{12}$/.test(m.id)){
           id=m.id;
           const name=String(m.name||"").trim().slice(0,20)||"Player", team=m.team|0;
-          if(!S.players[id])S.players[id]={name,team:S.teams[team]?team:0,n:0};
+          if(!S.players[id]){const tm=S.teams[team]?team:0,mates=members(tm).map(i=>S.players[i].n);S.players[id]={name,team:tm,n:mates.length?Math.min(...mates):0}}
           links.set(id,{c,seen:Date.now()});
-          if(S.phase==="spin"&&!online(S.perf))pick();
+          if(S.phase==="spin"&&(!S.perf||!recent(S.perf)))pick();
           save();if(S.phase==="spinning")push();else draw();return;
         }
         const l=links.get(id);if(!l||l.c!==c)return;
@@ -564,10 +564,24 @@ function host(){
   }
   const push=()=>links.forEach((l,id)=>{if(l.c.open)l.c.send(view(id))});
 
-  function pick(skip){
-    const list=Object.keys(S.players).filter(id=>S.players[id].team===S.turn&&online(id)&&id!==skip)
-      .sort((a,b)=>S.players[a].n-S.players[b].n);
-    S.perf=list[0]||(skip&&online(skip)?skip:null);
+  const recent=id=>{const l=links.get(id);return !!l&&Date.now()-l.seen<40000};
+  const members=t=>Object.keys(S.players).filter(id=>S.players[id].team===t);
+  // Fair rotation: the player with the fewest turns goes next (random among ties).
+  // Players whose phone is asleep are skipped for now but keep their low count, so they go first when they are back.
+  function pick(){
+    const all=members(S.turn);
+    if(!all.length){S.perf=null;return}
+    const here=all.filter(recent), base=here.length?here:all;
+    const min=Math.min(...base.map(id=>S.players[id].n));
+    let pool=base.filter(id=>S.players[id].n===min);
+    const fresh=pool.filter(id=>id!==S.last);if(fresh.length)pool=fresh; // never the same person twice running if anyone else is due
+    S.perf=pool[Math.random()*pool.length|0];
+  }
+  function perfPicker(){
+    const ids=members(S.turn);if(ids.length<2)return null;
+    return h("div",{},h("p",{className:"fine"},"Who performs? Turns taken are in brackets. Tap a name to choose someone else."),
+      h("div",{className:"chips"},ids.map(id=>{const p=S.players[id];
+        return h("button",{className:"chip"+(id===S.perf?" on":""),onclick:()=>{S.perf=id;save();draw()}},p.name+" ("+p.n+")"+(recent(id)?"":" · away"))})));
   }
   const toSpin=()=>{S.phase="spin";S.cur=null;S.end=null;pick();save();draw()};
 
@@ -577,7 +591,7 @@ function host(){
       S.phase="spinning";S.era=S.eras[Math.random()*S.eras.length|0];draw();
       const code=S.code;setTimeout(()=>{if(S&&S.code===code&&S.phase==="spinning")deal()},3800);
     }else if(a==="go"&&S.phase==="card"){
-      S.phase="running";S.end=null;if(S.players[S.perf])S.players[S.perf].n++;save();draw();
+      S.phase="running";S.end=null;if(S.players[S.perf]){S.players[S.perf].n++;S.last=S.perf}save();draw();
     }else if(a==="timer"&&from==="host"&&S.phase==="running"&&!S.end){
       S.end=Date.now()+60000;beep(660,.2);save();draw();
     }else if(a==="got"&&S.phase==="running"){
@@ -637,7 +651,7 @@ function host(){
     if(S.phase==="lobby")return render(joinPanel(),erasPanel(),btn("Start game",toSpin,"gold","start"),h("br"),end);
     const t=S.teams[S.turn], who=S.players[S.perf]?.name, won=t.score>=S.target;
     let body;
-    if(S.phase==="spin")body=[h("h2",{},t.name+"’s turn"),h("p",{},who?"Performer: "+who+". Spin from your phone or here.":"No phone joined for this team. Pick a performer and spin here."),wheel(),btn("Spin the wheel",()=>act("spin"),"gold","spin"),who&&btn("Change performer",()=>{pick(S.perf);save();draw()},"ghost")];
+    if(S.phase==="spin")body=[h("h2",{},t.name+"’s turn"),h("p",{},who?"Performer: "+who+". Spin from your phone or here.":"No phone joined for this team. Pick a performer and spin here."),wheel(),btn("Spin the wheel",()=>act("spin"),"gold","spin"),perfPicker()];
     if(S.phase==="spinning")body=[h("h2",{},"Spinning…"),wheel(true)];
     if(S.phase==="card")body=[h("h2",{},DECADES[S.era].name+" card"),h("p",{},who?who+", check your phone.":"Performer only! Everyone else look away."),peekButton(),btn("Start acting",()=>act("go"),"gold","go")];
     if(S.phase==="running")body=[h("h2",{},(who||t.name)+" is acting"),
