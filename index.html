@@ -476,7 +476,7 @@ $("rulesBtn").onclick=()=>info("How to play Filmi Ishara",
   sec("Timer (optional)",h("p",{},"Turns have no clock to begin with. If a team is taking forever, the Game Leader can start a 60-second countdown at any moment. When it hits zero the turn scores nothing.")),
   sec("Acting rules",h("p",{},h("b",{},"Fine to do: "),"mime, gestures, facial expressions, famous dance steps, acting out the title one word or syllable at a time, and holding up fingers to show the number of words."),
     h("p",{},h("b",{},"Not allowed: "),"talking, whispering, humming, singing, mouthing the lyrics, or pointing at anything with writing on it.")),
-  sec("Winning",h("p",{},"Every correct guess earns one card. The first team to reach the target number of cards wins.")),
+  sec("Winning",h("p",{},"Every correct guess earns one card. The first team to reach the target ends the round, not the game: every other team still gets its turn, so all teams play the same number of turns. The most cards wins. If teams tie at the top, only those teams play a tie-break round.")),
   sec("Leader’s tools",h("ul",{},
     h("li",{},"Switch decades on or off between turns."),
     h("li",{},"Start the 60-second timer during a turn."),
@@ -557,7 +557,8 @@ function host(){
 
   function view(id){
     const p=S.players[id], mine=id===S.perf, live=S.phase==="card"||S.phase==="running";
-    return {t:"state",phase:S.phase,teams:S.teams,turn:S.turn,target:S.target,you:p,mine,
+    const oc=S.phase==="result"?outcome():null;
+    return {t:"state",phase:S.phase,teams:S.teams,turn:S.turn,target:S.target,win:oc&&oc.win!=null?oc.win:-1,tie:oc&&oc.tie?oc.tie.map(i=>S.teams[i].name):null,you:p,mine,
       perf:S.players[S.perf]?.name||"",msg:S.msg||"",timed:S.phase==="running"&&!!S.end,left:S.phase==="running"&&S.end?S.end-Date.now():0,
       // the song goes only to the performer until the round is over
       card:S.cur&&((mine&&live)||S.phase==="result")?S.cur:null};
@@ -605,6 +606,15 @@ function host(){
     const k=left[Math.random()*left.length|0];S.used[i].push(k);
     S.cur={title:e.list[k][0],film:e.list[k][1]};S.phase="card";S.end=null;save();draw();
   }
+  // A round = every team plays once. The game can only end when a round is complete, so every team gets its last turn.
+  const order=()=>S.cand||S.teams.map((_,i)=>i);
+  function outcome(){
+    const o=order();if(S.turn!==o[o.length-1])return null;
+    const top=Math.max(...o.map(i=>S.teams[i].score));
+    if(!S.cand&&top<S.target)return null;
+    const tops=o.filter(i=>S.teams[i].score===top);
+    return tops.length===1?{win:tops[0]}:{tie:tops};
+  }
   function finish(ok,msg){S.phase="result";S.ok=ok;S.msg=msg;if(ok)S.teams[S.turn].score++;save();draw()}
 
   function roster(){return S.teams.map((t,i)=>{
@@ -649,16 +659,16 @@ function host(){
     push();drawn=counts();
     const end=btn("End game",function(){if(this.dataset.armed){S=null;set(KEY,null);peer.destroy();setup()}else{this.dataset.armed=1;this.textContent="Tap again to end this game"}},"ghost");
     if(S.phase==="lobby")return render(joinPanel(),erasPanel(),btn("Start game",toSpin,"gold","start"),h("br"),end);
-    const t=S.teams[S.turn], who=S.players[S.perf]?.name, won=t.score>=S.target;
+    const t=S.teams[S.turn], who=S.players[S.perf]?.name, oc=S.phase==="result"?outcome():null, won=!!(oc&&oc.win!=null), reached=S.teams.filter(x=>x.score>=S.target);
     let body;
-    if(S.phase==="spin")body=[h("h2",{},t.name+"’s turn"),h("p",{},who?"Performer: "+who+". Spin from your phone or here.":"No phone joined for this team. Pick a performer and spin here."),wheel(),btn("Spin the wheel",()=>act("spin"),"gold","spin"),perfPicker()];
+    if(S.phase==="spin")body=[h("h2",{},t.name+"’s turn"),reached.length&&!S.cand?h("p",{className:"fine"},"🏁 "+reached.map(x=>x.name).join(" & ")+" reached "+S.target+" cards. Every other team still gets its turn this round."):S.cand?h("p",{className:"fine"},"⚔️ Tie-break round: "+S.cand.map(i=>S.teams[i].name).join(" vs ")):null,h("p",{},who?"Performer: "+who+". Spin from your phone or here.":"No phone joined for this team. Pick a performer and spin here."),wheel(),btn("Spin the wheel",()=>act("spin"),"gold","spin"),perfPicker()];
     if(S.phase==="spinning")body=[h("h2",{},"Spinning…"),wheel(true)];
     if(S.phase==="card")body=[h("h2",{},DECADES[S.era].name+" card"),h("p",{},who?who+", check your phone.":"Performer only! Everyone else look away."),peekButton(),btn("Start acting",()=>act("go"),"gold","go")];
     if(S.phase==="running")body=[h("h2",{},(who||t.name)+" is acting"),
       S.end?h("div",{id:"time",className:secs()<=10?"low":""},String(secs())):[h("p",{},"No timer running."),btn("⏱ Start 60s timer",()=>act("timer","host"),"gold","timer")],
       h("br"),btn("Guessed it!",()=>act("got"),"green","got"),btn("Give up",()=>act("miss"))];
-    if(S.phase==="result")body=[h("h2",{},won?"🏆 "+t.name+" wins!":S.ok?"✅ 1 card to "+t.name:S.msg||"No point this time"),h("p",{},S.cur.title+" ("+S.cur.film+")"),
-      btn(won?"Play again":"Next team",()=>{if(won){S.teams.forEach(x=>x.score=0);S.turn=0}else S.turn=(S.turn+1)%S.teams.length;toSpin()},"gold","next"),h("br"),
+    if(S.phase==="result")body=[h("h2",{},won?"🏆 "+S.teams[oc.win].name+" wins!":oc&&oc.tie?"🤝 Tie! "+oc.tie.map(i=>S.teams[i].name).join(" & ")+" play a tie-break round":S.ok?"✅ 1 card to "+t.name:S.msg||"No point this time"),won||oc&&oc.tie?h("p",{},S.ok?"✅ 1 card to "+t.name:S.msg||"No point this time"):null,h("p",{},S.cur.title+" ("+S.cur.film+")"),
+      btn(won?"Play again":oc&&oc.tie?"Start tie-break":"Next team",()=>{const c=outcome();if(c&&c.win!=null){S.teams.forEach(x=>x.score=0);S.turn=0;S.cand=null}else if(c){S.cand=c.tie;S.turn=c.tie[0]}else{const o=order();S.turn=o[(o.indexOf(S.turn)+1)%o.length]}toSpin()},"gold","next"),h("br"),
       btn("Wrong call? Change the result",()=>{S.ok=!S.ok;S.msg="";t.score+=S.ok?1:-1;save();draw()},"ghost")];
     render(scoreRow(S.teams,S.turn,S.target),h("div",{className:"panel"},body),S.phase==="spin"&&erasPanel(),btn(showQR?"Hide join code":"Show join code",()=>{showQR=!showQR;draw()},"ghost"),end,showQR&&joinPanel());
   }
@@ -720,7 +730,7 @@ function player(){
     if(s.phase==="card")body=s.mine&&s.card?[h("h2",{},"Your secret song"),cardBox(s.card),btn("Start acting",act("go"),"gold","go")]:[h("h2",{},"Get ready"),h("p",{},(s.perf||"The performer")+" is reading the card.")];
     if(s.phase==="running")body=[s.timed?h("div",{id:"time"},String(left())):h("p",{},"No timer. The host can start one."),
       s.mine&&s.card?[cardBox(s.card),btn("Guessed it!",act("got"),"green","got"),btn("Give up",act("miss"))]:h("p",{},s.you.team===s.turn?"Shout your guesses!":"Other team is guessing.")];
-    if(s.phase==="result")body=[h("h2",{},t.score>=s.target?"🏆 "+t.name+" wins!":s.msg||"Round over"),s.card&&h("p",{},s.card.title+" ("+s.card.film+")")];
+    if(s.phase==="result")body=[h("h2",{},s.win>=0?"🏆 "+s.teams[s.win].name+" wins!":s.tie?"🤝 Tie! Tie-break round next":s.msg||"Round over"),s.card&&h("p",{},s.card.title+" ("+s.card.film+")")];
     render(h("p",{},s.you.name+" · "+s.teams[s.you.team].name),scoreRow(s.teams,s.turn,s.target),h("div",{className:"panel"},body));
   }
 
@@ -732,6 +742,72 @@ function player(){
   connect();
 }
 
+</script>
+<script>
+/* Welcome jingle: an original synthesised flourish + a spoken greeting. No samples, no existing music. */
+(function(){
+  var KEY="bbmute",done=false,ac=null;
+  var muted=false;try{muted=localStorage.getItem(KEY)==="1"}catch(e){}
+  var btn=document.createElement("button");btn.id="muteBtn";btn.type="button";btn.className="ghost";
+  btn.style.cssText="position:fixed;right:10px;top:10px;z-index:30;margin:0;padding:6px 10px;font-size:18px;line-height:1";
+  var hint=document.createElement("div");hint.id="welcomeHint";
+  hint.style.cssText="position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:30;background:#4f0f12;color:#ffc53d;border:2px solid #ffc53d;border-radius:999px;padding:8px 16px;font:600 14px system-ui,sans-serif;box-shadow:0 4px 14px #0008";
+  hint.textContent="🔊 Tap anywhere for a musical welcome";
+  function paint(){btn.textContent=muted?"🔇":"🔊";btn.title=muted?"Sound off":"Sound on";btn.setAttribute("aria-label",btn.title)}
+  paint();
+  btn.addEventListener("click",function(e){e.stopPropagation();muted=!muted;try{localStorage.setItem(KEY,muted?"1":"0")}catch(x){}paint();
+    if(muted){try{speechSynthesis.cancel()}catch(x){}hint.remove()}else if(!done)play()});
+  function ctx(){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();return ac}catch(e){return null}}
+  // Bhairav-style scale (C Db E F G Ab B C), a classic filmi flavour
+  var N=[261.63,277.18,329.63,349.23,392,415.3,493.88,523.25];
+  function pluck(t,f,d,v){var a=ac,o=a.createOscillator(),o2=a.createOscillator(),g=a.createGain(),lp=a.createBiquadFilter();
+    o.type="sawtooth";o2.type="triangle";o.frequency.value=f;o2.frequency.value=f*2;
+    lp.type="lowpass";lp.frequency.setValueAtTime(f*9,t);lp.frequency.exponentialRampToValueAtTime(f*1.5,t+d);
+    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v,t+.01);g.gain.exponentialRampToValueAtTime(.0008,t+d);
+    o.connect(lp);o2.connect(lp);lp.connect(g).connect(a.destination);o.start(t);o2.start(t);o.stop(t+d+.05);o2.stop(t+d+.05)}
+  function thump(t,f,v){var a=ac,o=a.createOscillator(),g=a.createGain();o.type="sine";
+    o.frequency.setValueAtTime(f*2,t);o.frequency.exponentialRampToValueAtTime(f,t+.12);
+    g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+.35);o.connect(g).connect(a.destination);o.start(t);o.stop(t+.4)}
+  function tak(t,v){var a=ac,n=a.createBufferSource(),b=a.createBuffer(1,a.sampleRate*.08|0,a.sampleRate),d=b.getChannelData(0);
+    for(var i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*(1-i/d.length);n.buffer=b;
+    var f=a.createBiquadFilter();f.type="highpass";f.frequency.value=2500;var g=a.createGain();g.gain.value=v;n.connect(f).connect(g).connect(a.destination);n.start(t)}
+  function jingle(){
+    var t=ac.currentTime+.05,s=.19;
+    // dhol-style beat
+    [0,2,3,4,6,7].forEach(function(k,i){thump(t+k*s*.75,i%2?110:90,.5)});
+    [1,5].forEach(function(k){tak(t+k*s*.75,.25)});
+    // rising flourish up the scale, then the landing chord
+    [0,1,2,3,4,5,6,7].forEach(function(k,i){pluck(t+i*s*.55,N[k],.6,.16)});
+    var e=t+8*s*.55+.05;
+    [0,2,4,7].forEach(function(k){pluck(e,N[k],1.6,.12)});
+    pluck(e,N[0]/2,1.8,.16);thump(e,80,.6);
+    return 1.2; // seconds into the jingle at which to speak
+  }
+  function speak(){
+    try{var u=new SpeechSynthesisUtterance("Welcome to Filmi Ishara!");
+      var vs=speechSynthesis.getVoices(),v=vs.find(function(x){return /en-IN/i.test(x.lang)})||vs.find(function(x){return /^en/i.test(x.lang)});
+      if(v)u.voice=v;u.lang=v?v.lang:"en-IN";u.rate=.95;u.pitch=1.1;u.volume=1;speechSynthesis.speak(u)}catch(e){}
+  }
+  function play(){
+    if(done||muted)return;
+    var a=ctx();if(!a)return;
+    a.resume().then(function(){
+      if(done||muted||a.state!=="running")return;
+      done=true;hint.remove();
+      var at=jingle();setTimeout(speak,at*1000);
+    }).catch(function(){});
+  }
+  function arm(){
+    document.body.appendChild(btn);
+    if(!muted){document.body.appendChild(hint);
+      ["pointerdown","keydown","touchstart"].forEach(function(ev){window.addEventListener(ev,function h(e){
+        if(e.target===btn)return;window.removeEventListener(ev,h,true);play()},true)});
+      play(); // works at once if the browser already allows sound
+    }
+  }
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",arm);else arm();
+  try{speechSynthesis.getVoices()}catch(e){}
+})();
 </script>
 </body>
 </html>
